@@ -32,7 +32,7 @@ packages, so it is best to create a virtual environment before installing the pr
 
 1. Clone the repository:
 ```bash
-git clone https://github.com/fpachet/max-entropy-music.git
+git clone https://github.com/fpachet/max_entropy_music.git
 cd max_entropy_music
 ```
 
