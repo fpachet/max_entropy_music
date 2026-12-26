@@ -52,7 +52,7 @@ class SequenceGenerator(Generic[T]):
         /,
         *,
         k_max: int = 10,
-        max_iter: int = 100,
+        max_iter: int = 1000,
         fast: bool = True,
     ):
         return cls(training_sequence, k_max=k_max, fast=fast).train(max_iter=max_iter)
@@ -88,7 +88,7 @@ class SequenceGenerator(Generic[T]):
             "index_seq": self.__index_sequence,
         }
 
-    def train(self, max_iter: int = 10) -> Self:
+    def train(self, max_iter: int = 1000) -> Self:
         self.__max_entropy.train(max_iter=max_iter)
         return self
 

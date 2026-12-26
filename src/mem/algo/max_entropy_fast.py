@@ -12,15 +12,16 @@ speedup to the price of more complex code.
 from __future__ import annotations
 
 import logging
+from copy import copy
 from pathlib import Path
 from typing import Collection, Self
 
 import numpy as np
 import numpy.typing as npt
-from scipy.optimize import minimize
 from tqdm import trange
 
 from mem.algo import NDArrayInt, NDArrayFloat, FloatType, IdxType
+from mem.algo._optimizer import fit_parameters
 
 logger = logging.getLogger(__name__)
 logFormatter = logging.Formatter(
@@ -375,7 +376,8 @@ class MaxEntropyFast:
         return np.swapaxes(res, 1, 2)
 
     def regularization(self):
-        return self.l * np.abs(self.J[:, : self.q, : self.q])
+        # Choose zero from the L1 subgradient at J = 0.
+        return self.l * np.sign(self.J[:, : self.q, : self.q])
 
     def _grad_inter_pot(self, _j_j7):
         """
@@ -416,20 +418,24 @@ class MaxEntropyFast:
         self.checkpoint_index += 1
 
     def train(self, max_iter=1000) -> Self:
-        logger.info("Training for %d iterations", max_iter)
-        self.checkpoint_index = 0
-        params_init = np.zeros(self.q + self.K * self.q * self.q)
-        res = minimize(
-            self.nll_and_grad,
-            params_init,
-            method="L-BFGS-B",
-            # method="Powell",
-            jac=True,
-            callback=self.training_callback,
-            options={"maxiter": max_iter},
+        logger.info("Training for up to %d iterations", max_iter)
+        # Trial evaluations overwrite J in place. Keep the fitted model intact
+        # until the optimizer returns, and let it apply the L1 penalty once.
+        trial = copy(self)
+        trial.J = self.J.copy()
+        trial.l = 0.0
+        trial.checkpoint_index = 0
+        params = fit_parameters(
+            trial.nll_and_grad,
+            q=self.q,
+            k_max=self.K,
+            penalty=self.l / self.M,
+            max_iter=max_iter,
+            callback=trial.training_callback,
         )
-        self.h = res.x[: self.q]
-        self.J[:, : self.q, : self.q] = res.x[self.q :].reshape(self.K, self.q, self.q)
+        self.update_arrays_from_params(params)
+        self.compute_z()
+        self.checkpoint_index = trial.checkpoint_index
         return self
 
     def sum_energy_in_context(

@@ -68,16 +68,31 @@ The common approach to generate a sequence from a model trained on a training se
 2. Train the model by calling method `train` on the `SequenceGenerator` object. Note that the model works on a list of indexes, not on a list of 
    elements of the sequence. The `SequenceGenerator` object is a helper object that maps elements of the sequence to indexes and vice versa. So it 
    is a lot easier to use the sequence generator instead of a model.
-3. Generate a new sequence by calling method `generate` on the `SequenceGenerator` object. You can specify the length of the generated sequence.
+3. Generate a new sequence by calling `sample_seq` on the `SequenceGenerator` object. You can specify the length of the generated sequence.
 
 You can also save the trained model to a file and load it later from a `SequenceGenerator` object. In this case, you need not train the model 
 again.  The example `examples/save_load_model.py` illustrate this.
+
+## Training and convergence
+
+Both implementations minimize mean negative log pseudo-likelihood with an L1
+penalty on the interactions. For a sequence of length $M$, the penalty is
+$\lambda \sum |J| / M$. The local fields $h$ are unpenalized. The optimizer
+represents each coupling as the difference of two nonnegative variables so
+L-BFGS-B can handle exact zeros. With $\lambda = 0$ it fits the original
+parameters directly.
+
+`train()` stops at convergence or a default limit of 1,000 iterations. Use
+`train(max_iter=10)` for a deliberately short fit. Reaching a solver limit
+keeps the finite result and emits a `RuntimeWarning`. An optimization failure
+or non-finite result raises `RuntimeError` and leaves the previous fit intact.
+Retrain older models to benefit from the gradient and partition fixes.
 
 ## Commented Example
 
 The following example shows how to generate a melody from a MIDI file containing a Bach violin partita. The model is trained on the pitches extracted from the MIDI file. The model is then used to generate a new sequence of 100 notes, which is saved to a new MIDI file.
 
-This example is also available in the file `examples/bach_partita.py`.
+See `examples/bach.py` for a similar example with a larger context.
 
 ```python
 # import helper functions to extract pitches from a MIDI file and save a MIDI file
@@ -96,7 +111,7 @@ midi_pitches = extract_pitches_from_midi("data/midi/bach_partita_violin.mid")
 g = SequenceGenerator(midi_pitches, k_max=1, fast=True)
 
 # train the model encapsulated in the SequenceGenerator object
-g.train(max_iter=10)
+g.train()
 
 # generate a sequence of 100 notes
 seq = g.sample_seq(100)
@@ -104,6 +119,18 @@ seq = g.sample_seq(100)
 # save the generated sequence to a MIDI file
 save_midi(seq, f"generated/bach-partita.mid")
 ```
+
+## Tests
+
+After installing the dependencies, run the regression suite from the repository root.
+
+```sh
+PYTHONPATH=src python -m unittest discover -s tests -v
+```
+
+The tests compare both implementations, check gradients by finite differences,
+verify optimality with and without regularization, and independently fit a short
+excerpt from the Bach Partita.
 
 ## Contributing
 

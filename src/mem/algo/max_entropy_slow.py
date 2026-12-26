@@ -13,19 +13,20 @@ to reduce the number of computations needed
 
 import logging
 import random
+from copy import copy
 from typing import Self, Collection
 
 import numpy as np
 import numpy.typing as npt
-from scipy.optimize import minimize
 from tqdm import trange
 
-from mem.algo import NDArrayFloat, NDArrayInt, IdxType
+from mem.algo import FloatType, NDArrayFloat, NDArrayInt
+from mem.algo._optimizer import fit_parameters
 
 
 logger = logging.getLogger(__name__)
 logFormatter = logging.Formatter(
-    fmt="%(levelname)-8s — Max Entropy (Fast) — %(message)s"
+    fmt="%(levelname)-8s — Max Entropy (Slow) — %(message)s"
 )
 consoleHandler = logging.StreamHandler()
 consoleHandler.setFormatter(logFormatter)
@@ -46,7 +47,7 @@ class MaxEntropySlow:
 
     checkpoint_index: int
 
-    all_partitions: NDArrayInt
+    all_partitions: NDArrayFloat
     all_contexts: npt.NDArray[object]
 
     def __init__(
@@ -59,12 +60,13 @@ class MaxEntropySlow:
         l=1.0,
     ):
         self.S = np.array(index_training_seq)
+        self.M = len(self.S)
         self.q = q
         self.K = k_max
         self.all_contexts = np.empty(len(self.S), dtype=object)
         for mu in range(len(self.S)):
             self.all_contexts[mu] = self.build_context(self.S, mu)
-        self.all_partitions = np.zeros(len(self.S), dtype=IdxType)
+        self.all_partitions = np.zeros(self.M, dtype=FloatType)
         self.l = l
 
     @classmethod
@@ -104,7 +106,7 @@ class MaxEntropySlow:
         context.update({-k: seq[i - k] for k in range(self.K + 1) if i - k >= 0})
         return context
 
-    def negative_log_likelihood_and_gradient(self, params):
+    def update_arrays_from_params(self, params):
         voc_size = self.q
         # unflatten h and J parameters
         self.h = params[:voc_size]
@@ -115,8 +117,9 @@ class MaxEntropySlow:
             )
             for k in range(self.K)
         }
-        # compute all partition functions for all mu to be used by obj function and gradient
-        self.all_partitions = np.zeros(len(self.S), dtype=IdxType)
+
+    def negative_log_likelihood_and_gradient(self, params):
+        self.update_arrays_from_params(params)
         self.compute_all_z()
         return self.negative_log_likelihood(), self.gradient()
 
@@ -126,7 +129,7 @@ class MaxEntropySlow:
                 self.compute_partition_function(self.all_contexts[mu])
                 for mu in range(len(self.S))
             ],
-            dtype=IdxType,
+            dtype=FloatType,
         )
 
     def negative_log_likelihood(self):
@@ -185,29 +188,26 @@ class MaxEntropySlow:
                                 )
                                 / Z
                             )
-                    grad_J[k][r][r2] = -prob / M + (self.l / M) * np.abs(
+                    grad_J[k][r][r2] = -prob / M + (self.l / M) * np.sign(
                         self.J[k][r][r2]
                     )
         grad_J_flat = np.concatenate([grad_J[k].flatten() for k in range(self.K)])
         return np.concatenate([grad_h, grad_J_flat])
 
     def train(self, max_iter=1000) -> Self:
-        voc_2 = self.q**2
-        params_init = np.zeros(self.q + self.K * voc_2)
-        res = minimize(
-            self.negative_log_likelihood_and_gradient,
-            params_init,
-            method="L-BFGS-B",
-            jac=True,
-            options={"maxiter": max_iter},
+        # Each evaluation replaces h, J and the partitions on the trial copy.
+        # The optimizer supplies the L1 term separately.
+        trial = copy(self)
+        trial.l = 0.0
+        params = fit_parameters(
+            trial.negative_log_likelihood_and_gradient,
+            q=self.q,
+            k_max=self.K,
+            penalty=self.l / self.M,
+            max_iter=max_iter,
         )
-        self.h = res.x[: self.q]
-        self.J = {
-            k: res.x[self.q + k * voc_2 : self.q + (k + 1) * voc_2].reshape(
-                (self.q, self.q)
-            )
-            for k in range(self.K)
-        }
+        self.update_arrays_from_params(params)
+        self.compute_all_z()
         return self
 
     def sample_index_seq(self, length=20, burn_in=1000):

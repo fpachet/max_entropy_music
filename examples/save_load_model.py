@@ -85,7 +85,7 @@ if __name__ == "__main__":
         g.load_model(model_file)
     else:
         print("Training model")
-        g.train(max_iter=args.k_max)
+        g.train()
         model_file = args.input_model or f"./models/model-{name}.npz"
         g.save_model(model_file)
 
